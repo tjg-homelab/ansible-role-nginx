@@ -22,6 +22,17 @@
           backend.example.test
         unsafe_writes: true  # /etc/hosts is a bind mount in the container
 
+    # AN-132: the *-ext fixtures resolve to the container's own non-loopback
+    # address, so a request to them is sourced from that address -- outside
+    # converge's nginx_private_allow (loopback only).
+    - name: Resolve the access-control fixture names to the container address
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        line: >-
+          {{ ansible_facts.default_ipv4.address }} private-ext.example.test
+          public-ext.example.test redirect-ext.example.test
+        unsafe_writes: true  # /etc/hosts is a bind mount in the container
+
     - name: Create TLS fixture directory
       ansible.builtin.file:
         path: /etc/ssl/molecule

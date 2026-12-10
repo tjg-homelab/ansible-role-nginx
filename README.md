@@ -57,6 +57,8 @@ at the result.
 | `nginx_proxy_set_headers` | X-Real-IP, X-Forwarded-* | Headers set on every proxied request |
 | `nginx_proxy_redirect_https` | `true` | On TLS vhosts, rewrite a backend's absolute `http://` redirects to `https://` (ProxyPassReverse parity) |
 | `nginx_proxy_client_max_body_size` | `""` | `client_max_body_size` for `mode: proxy` vhosts without their own; empty = inherit the http-level value |
+| `nginx_vhost_access_default` | `private` | Access for vhosts that don't set `access`. **Private by default** — see **Access control** below |
+| `nginx_private_allow` | `[]` | Client addresses/CIDRs that may reach a private vhost. Must be set if any vhost is private, or the play fails |
 | `nginx_default_security_headers` | `[]` | Response headers added (with `always`) to every vhost — e.g. `["Strict-Transport-Security max-age=15768000"]`. Empty by default; see **Security headers** below before enabling alongside a separate hardening role |
 
 ### `nginx_vhosts` entry schema
@@ -76,6 +78,8 @@ nginx_vhosts:
                                  # must pass /robots.txt to a backend)
     security_headers: true       # optional — false excludes this vhost from
                                  # nginx_default_security_headers
+    access: private              # optional — private (default, via
+                                 # nginx_vhost_access_default) | public
 
     # mode: proxy
     upstream: http://127.0.0.1:8080   # proxy_pass target (verbatim; trailing
@@ -206,6 +210,42 @@ correct, so there is no vhost-level opt-out. `/.well-known/` is excluded so
 other legitimate uses (e.g. `security.txt`) keep working; ACME's own HTTP-01
 carve-out is unaffected either way, since that's a separate catch-all on
 port 80 (`nginx_acme_challenge`), not this per-vhost TLS server block.
+
+## Access control (AN-132)
+
+Every vhost is **private** unless its entry says `access: public`. A client
+whose address isn't in `nginx_private_allow` gets **403**, and nothing else in
+that vhost runs: no proxying, static files, PHP, redirects or `return`
+locations.
+
+```yaml
+nginx_private_allow:
+  - 10.20.0.0/16
+  - 192.168.0.0/22
+nginx_vhosts:
+  - name: sonarr.example.com          # private: LAN only
+    upstream: http://10.20.30.10:8989
+  - name: www.example.com             # reachable from anywhere
+    upstream: http://10.20.30.20:8080
+    access: public
+```
+
+- **Why private is the default:** a new vhost can't be exposed by forgetting a
+  flag. You have to write `access: public` to expose one.
+- **An empty allow list fails the play.** A private vhost with nobody allowed
+  would refuse every client, so the role stops instead of rendering it.
+- **A host whose vhosts are all public** can set
+  `nginx_vhost_access_default: public` instead of tagging each entry.
+- **How it works:** a `geo` map in `conf.d/00-private-geo.conf` sets
+  `$nginx_private_client`, and each private server block starts with
+  `if ($nginx_private_client = 0) { return 403; }`. That check runs in the
+  server's rewrite phase, before location matching. An `allow`/`deny` pair runs
+  later, in the access phase, so a `return` (redirect mode, `return` locations)
+  would answer before it was ever checked.
+- **The check uses the TCP peer address** (`$remote_addr`). It's only meaningful
+  where nginx sees the real client, for example behind a port forward that keeps
+  the source address. Behind another proxy, every request would look like that
+  proxy's address.
 
 ## Security headers
 

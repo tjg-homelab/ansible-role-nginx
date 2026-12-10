@@ -13,15 +13,35 @@
       - not (item.tls | default(true))
         or item.tls_certificate is defined
         or nginx_tls_certificate | length > 0
+      - item.access | default(nginx_vhost_access_default) in ['private', 'public']
     fail_msg: >-
       nginx_vhosts entry '{{ item.name | default('<unnamed>') }}' is invalid:
       needs a name, a valid mode (proxy/static/redirect/php), the mode's required
-      key (proxy->upstream, static/php->root, redirect->redirect_to), and TLS
-      material (per-vhost or nginx_tls_certificate).
+      key (proxy->upstream, static/php->root, redirect->redirect_to), TLS
+      material (per-vhost or nginx_tls_certificate), and an access of
+      private or public.
   loop: "{{ nginx_vhosts }}"
   loop_control:
     label: "{{ item.name | default('<unnamed>') }}"
   when: item.state | default('present') == 'present'
+
+# AN-132: a private vhost with nobody on the allow list would 403 every client.
+# Refuse loudly here rather than ship a site that silently answers no one.
+- name: Assert private vhosts have an allow list
+  ansible.builtin.assert:
+    that:
+      - nginx_private_allow | length > 0
+    fail_msg: >-
+      nginx_vhosts entry '{{ item.name }}' is private (access defaults to
+      '{{ nginx_vhost_access_default }}') but nginx_private_allow is empty, so it
+      would refuse every client. Set nginx_private_allow, or mark the vhost
+      `access: public` if it is meant to be reachable from anywhere.
+  loop: "{{ nginx_vhosts }}"
+  loop_control:
+    label: "{{ item.name | default('<unnamed>') }}"
+  when:
+    - item.state | default('present') == 'present'
+    - item.access | default(nginx_vhost_access_default) == 'private'
 
 - name: Install nginx
   ansible.builtin.apt:
@@ -64,6 +84,18 @@
   ansible.builtin.template:
     src: websocket-map.conf.j2
     dest: /etc/nginx/conf.d/00-websocket-map.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx
+
+# AN-132: http-level map of which clients may reach a private vhost. Rendered
+# unconditionally -- an unused geo block costs nothing, and a vhost template
+# that references $nginx_private_client must never find it missing.
+- name: Install private-vhost client map
+  ansible.builtin.template:
+    src: private-geo.conf.j2
+    dest: /etc/nginx/conf.d/00-private-geo.conf
     owner: root
     group: root
     mode: "0644"

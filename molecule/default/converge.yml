@@ -19,7 +19,29 @@
       - "X-Frame-Options SAMEORIGIN"
     # Proxy vhosts default to this body limit; static/php/redirect do not.
     nginx_proxy_client_max_body_size: 1m
+    # AN-132: every vhost is private unless it says otherwise. Loopback is the
+    # "LAN" here, so all the requests verify makes by name (resolved to
+    # 127.0.0.1 in prepare) are allowed. The *-ext fixtures below are reached on
+    # the container's own non-loopback address, which is NOT on this list.
+    nginx_private_allow:
+      - 127.0.0.0/8
+      - ::1
     nginx_vhosts:
+      # AN-132 fixtures, resolved to the container's eth0 address in prepare.
+      # private-ext: default access, must 403 from off the allow list.
+      # public-ext: explicitly public, must serve from anywhere.
+      # redirect-ext: private + redirect mode -- proves the 403 fires before a
+      # server-level `return`, which an allow/deny pair would not.
+      - name: private-ext.example.test
+        mode: static
+        root: /var/www/testsite
+      - name: public-ext.example.test
+        mode: static
+        root: /var/www/testsite
+        access: public
+      - name: redirect-ext.example.test
+        mode: redirect
+        redirect_to: https://site.example.test
       # Proxy shape: websocket, timeout override, extra locations, and a
       # TLS upstream — the union of what the homelab edge hosts do.
       - name: app.example.test

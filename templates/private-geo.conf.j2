@@ -1,0 +1,9 @@
+{{ ansible_managed | comment }}
+# AN-132: 1 for clients allowed to reach a private vhost, 0 for everyone else.
+# Private vhosts return 403 when this is 0. Keyed on the TCP peer address.
+geo $nginx_private_client {
+    default 0;
+{% for source in nginx_private_allow %}
+    {{ source }} 1;
+{% endfor %}
+}

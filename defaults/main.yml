@@ -125,6 +125,24 @@ nginx_robots_extra: ""
 # scope — provision it separately so the socket exists before nginx reloads.
 nginx_php_fpm_pass: "unix:/run/php/php8.4-fpm.sock"
 
+# ---------- Access: private by default (AN-132) ----------
+# Every vhost is PRIVATE unless its entry sets `access: public`: a client whose
+# address is not in nginx_private_allow gets 403 before anything else in the
+# server block runs (proxying, static files, PHP, redirects, `return`
+# locations). Private is the default so a new vhost cannot be exposed by
+# forgetting a flag -- exposure is the decision you have to write down.
+#
+# A private vhost with an empty allow list would refuse everyone, so the role
+# fails the play instead of rendering it. Set the list (CIDRs or addresses) on
+# any host that serves a private vhost; a host whose vhosts are all public can
+# instead set nginx_vhost_access_default: public.
+#
+# The check uses the TCP peer address ($remote_addr). It is only meaningful
+# where nginx sees the real client: behind a NAT port forward that keeps the
+# source address, yes; behind another proxy, no.
+nginx_vhost_access_default: private
+nginx_private_allow: []
+
 # Optional stub_status endpoint (the nginx equivalent of Apache's
 # mod_status server-status page), served on its own port.
 nginx_status_enabled: false
