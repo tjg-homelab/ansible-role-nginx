@@ -55,6 +55,16 @@ server {
     listen [::]:80;
 {% endif %}
     server_name {{ ([item.name] + (item.aliases | default([]))) | join(' ') }};
+{% if item.access | default(nginx_vhost_access_default) == 'private' %}
+
+    # AN-132: private vhost. Clients outside nginx_private_allow get 403 here,
+    # in the server-level rewrite phase -- before location matching, so it also
+    # covers `return` locations and redirect-mode vhosts, which an allow/deny
+    # pair (access phase) would never see.
+    if ($nginx_private_client = 0) {
+        return 403;
+    }
+{% endif %}
 {% if tls %}
 
     ssl_certificate     {{ item.tls_certificate | default(nginx_tls_certificate) }};

@@ -117,6 +117,60 @@
           - nginx_verify_reject.status | default(-1) == -1
         fail_msg: "Expected a refused handshake, got: {{ nginx_verify_reject }}"
 
+    # --- AN-132: private by default ---
+    - name: Read the private-client map
+      ansible.builtin.slurp:
+        src: /etc/nginx/conf.d/00-private-geo.conf
+      register: nginx_verify_geo
+
+    - name: Read a rendered private vhost and a public one
+      ansible.builtin.slurp:
+        src: "/etc/nginx/conf.d/{{ item }}.conf"
+      loop:
+        - private-ext.example.test
+        - public-ext.example.test
+      register: nginx_verify_access_conf
+
+    - name: Assert the map lists the allow list and private vhosts carry the gate
+      vars:
+        geo: "{{ nginx_verify_geo.content | b64decode }}"
+        private_conf: "{{ nginx_verify_access_conf.results[0].content | b64decode }}"
+        public_conf: "{{ nginx_verify_access_conf.results[1].content | b64decode }}"
+      ansible.builtin.assert:
+        that:
+          - "'geo $nginx_private_client' in geo"
+          - "'127.0.0.0/8 1;' in geo"
+          - "'::1 1;' in geo"
+          - "'default 0;' in geo"
+          - "'if ($nginx_private_client = 0)' in private_conf"
+          - "'if ($nginx_private_client = 0)' not in public_conf"
+
+    - name: Request a private vhost from off the allow list (must be refused)
+      ansible.builtin.uri:
+        url: https://private-ext.example.test/
+        validate_certs: false
+        status_code: 403
+      register: nginx_verify_private_denied
+
+    - name: Request a public vhost from the same address (must serve)
+      ansible.builtin.uri:
+        url: https://public-ext.example.test/
+        validate_certs: false
+        return_content: true
+      register: nginx_verify_public_allowed
+
+    - name: Assert the public vhost served the fixture
+      ansible.builtin.assert:
+        that:
+          - "'molecule static fixture' in nginx_verify_public_allowed.content"
+
+    - name: Request a private redirect vhost from off the allow list (403, not 301)
+      ansible.builtin.uri:
+        url: https://redirect-ext.example.test/
+        validate_certs: false
+        follow_redirects: none
+        status_code: 403
+
     - name: Request static site over HTTP (expect catch-all redirect)
       ansible.builtin.uri:
         url: http://127.0.0.1/
